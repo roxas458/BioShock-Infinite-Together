@@ -25,11 +25,12 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
-          name: BIT-0.3.0-Windows-x86
+          name: BIT-0.4.0-Windows-x86
           path: |
             build/Release/bit_session.exe
             build/Release/bit_engine_probe.exe
             tools/runtime_probe.py
             docs/RUNTIME.md
             docs/ENGINE.md
+            docs/NETWORK.md
           if-no-files-found: error
