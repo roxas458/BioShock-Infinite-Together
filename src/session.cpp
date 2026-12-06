@@ -1,4 +1,5 @@
 #include "bit/protocol.hpp"
+#include "bit/player.hpp"
 #include <array>
 #include <chrono>
 #include <string>
@@ -136,17 +137,25 @@ bool serve(Socket listener) {
     auto s=peer.value;
     if (!expect(s,Type::hello,1) || !write_frame(s,{Type::welcome,1,{1,2}}))
         return false;
+    bit::PlayerTrack guest(2);
     for (std::uint32_t seq=2;seq<=3602;++seq) {
         auto frame=read_frame(s);
         if (!frame) return false;
         if (matches(*frame,Type::leave,seq))
             return write_frame(s,{Type::bye,seq,{}});
-        if (!matches(*frame,Type::ping,seq) || !write_frame(s,{Type::pong,seq,{}}))
-            return false;
+        if (matches(*frame,Type::ping,seq)) {
+            if (!write_frame(s,{Type::pong,seq,{}})) return false;
+            continue;
+        }
+        if (frame->type!=Type::player_update || frame->sequence!=seq) return false;
+        auto state=bit::decode_player(frame->payload);
+        if (!state || state->tick!=seq || !guest.accept(*state)) return false;
+        auto payload=bit::encode_player(bit::synthetic_player(1,seq));
+        if (!payload || !write_frame(s,{Type::player_snapshot,seq,*payload})) return false;
     }
     return false;
 }
-enum class Mode { normal, bad_header, bad_sequence, abrupt };
+enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, abrupt };
 bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::normal,
              bool delay=false) {
     Handle peer(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
@@ -164,11 +173,26 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
     if (mode==Mode::abrupt) return true;
     if (mode==Mode::bad_sequence)
         return write_frame(s,{Type::ping,3,{}}) && !read_frame(s);
+    if (mode==Mode::bad_player || mode==Mode::bad_payload) {
+        auto payload=bit::encode_player(bit::synthetic_player(1,2));
+        if (!payload) return false;
+        if (mode==Mode::bad_payload) payload->pop_back();
+        return write_frame(s,{Type::player_update,2,*payload}) && !read_frame(s);
+    }
+    bit::PlayerTrack host(1);
     for (std::uint32_t seq=2;seq<count+2;++seq) {
-        if (!write_frame(s,{Type::ping,seq,{}}) || !expect(s,Type::pong,seq))
-            return false;
+        auto payload=bit::encode_player(bit::synthetic_player(2,seq));
+        if (!payload || !write_frame(s,{Type::player_update,seq,*payload})) return false;
+        auto frame=read_frame(s);
+        if (!frame || frame->type!=Type::player_snapshot || frame->sequence!=seq) return false;
+        auto state=bit::decode_player(frame->payload);
+        if (!state || state->tick!=seq || !host.accept(*state)) return false;
+        auto display=host.sample(0.5f);
+        if (!display) return false;
         if (delay) {
-            std::cout << "Heartbeat " << seq-1 << " acknowledged" << std::endl;
+            std::cout << "SYNTHETIC host ID " << display->id << " position "
+                      << display->position[0] << "," << display->position[1]
+                      << "," << display->position[2] << std::endl;
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     }
@@ -201,13 +225,13 @@ int main(int argc,char** argv) {
     try {
         Network network;
         if (argc==2 && std::string_view(argv[1])=="selftest") {
-            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::abrupt})
+            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::abrupt})
                 if (!test_case(mode)) return 1;
-            std::cout << "Session tests passed\n";
+            std::cout << "Session and synthetic player exchange tests passed\n";
             return 0;
         }
         if (argc<3 || argc>5) {
-            std::cerr << "BIT 0.4.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
+            std::cerr << "BIT 0.5.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
             return 2;
         }
         auto port=static_cast<std::uint16_t>(number(argv[2],65535));
