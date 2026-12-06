@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 3) {
-            std::cerr << "BIT 0.1.0: host PORT | join PORT | selftest\n";
+            std::cerr << "BIT 0.2.0: host PORT | join PORT | selftest\n";
             return 2;
         }
         std::string_view input(argv[2]);
