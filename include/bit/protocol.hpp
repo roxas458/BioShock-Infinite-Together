@@ -6,7 +6,7 @@
 
 namespace bit::net {
 constexpr std::size_t max_payload = 1024;
-enum class Type : std::uint8_t { hello=1, welcome=2, ping=3, pong=4, leave=5, bye=6 };
+enum class Type : std::uint8_t { hello=1, welcome=2, ping=3, pong=4, leave=5, bye=6, player_update=7, player_snapshot=8 };
 struct Frame {
     Type type{};
     std::uint32_t sequence{};
@@ -14,20 +14,20 @@ struct Frame {
 };
 using Header = std::array<std::uint8_t, 12>;
 inline bool valid_type(Type type) {
-    return type >= Type::hello && type <= Type::bye;
+    return type >= Type::hello && type <= Type::player_snapshot;
 }
 inline std::optional<Header> encode(const Frame& f) {
     if (!valid_type(f.type) || !f.sequence || f.payload.size() > max_payload)
         return std::nullopt;
     auto n = static_cast<std::uint32_t>(f.payload.size());
     auto s = f.sequence;
-    return Header{'B','I','T',2,static_cast<std::uint8_t>(f.type),0,
+    return Header{'B','I','T',3,static_cast<std::uint8_t>(f.type),0,
         static_cast<std::uint8_t>(n>>8),static_cast<std::uint8_t>(n),
         static_cast<std::uint8_t>(s>>24),static_cast<std::uint8_t>(s>>16),
         static_cast<std::uint8_t>(s>>8),static_cast<std::uint8_t>(s)};
 }
 inline std::optional<Frame> decode(const Header& h) {
-    if (h[0]!='B' || h[1]!='I' || h[2]!='T' || h[3]!=2 || h[5]!=0)
+    if (h[0]!='B' || h[1]!='I' || h[2]!='T' || h[3]!=3 || h[5]!=0)
         return std::nullopt;
     const auto type=static_cast<Type>(h[4]);
     const auto n=(static_cast<std::uint32_t>(h[6])<<8)|h[7];
