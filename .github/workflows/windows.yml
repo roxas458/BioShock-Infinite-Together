@@ -1,0 +1,25 @@
+name: Windows Validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bit-windows-validation
+  cancel-in-progress: true
+jobs:
+  validation:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure x86
+        run: cmake -S . -B build -A Win32
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test loopback protocol
+        run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BIT-0.1.0-Windows-x86
+          path: build/Release/bit_session.exe
+          if-no-files-found: error
