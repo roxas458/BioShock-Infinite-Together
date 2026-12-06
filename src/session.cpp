@@ -1,4 +1,7 @@
+#include "bit/protocol.hpp"
 #include <array>
+#include <chrono>
+#include <string>
 #include <charconv>
 #include <cstdint>
 #include <iostream>
@@ -49,10 +52,6 @@ struct Handle {
     Handle& operator=(const Handle&) = delete;
 };
 
-using Packet = std::array<char, 8>;
-constexpr Packet hello{'B','I','T','1',1,0,0,0};
-constexpr Packet welcome{'B','I','T','1',2,0,0,0};
-
 void timeout(Socket s) {
 #ifdef _WIN32
     DWORD duration = 5000;
@@ -65,110 +64,165 @@ void timeout(Socket s) {
         throw std::runtime_error("socket timeout configuration failed");
 }
 
-bool transfer(Socket s, Packet& p, bool sending) {
+using namespace bit::net;
+bool transfer(Socket s, std::uint8_t* data, std::size_t length, bool sending) {
     std::size_t done = 0;
-    while (done < p.size()) {
+    while (done < length) {
+        auto p = reinterpret_cast<char*>(data + done);
         auto n = sending
 #ifdef _WIN32
-            ? send(s, p.data() + done, static_cast<int>(p.size()-done), 0)
+            ? send(s, p, static_cast<int>(length-done), 0)
 #else
-            ? send(s, p.data() + done, p.size()-done, MSG_NOSIGNAL)
+            ? send(s, p, length-done, MSG_NOSIGNAL)
 #endif
-            : recv(s, p.data() + done, static_cast<int>(p.size()-done), 0);
+            : recv(s, p, static_cast<int>(length-done), 0);
         if (n <= 0) return false;
         done += static_cast<std::size_t>(n);
     }
     return true;
 }
-
-sockaddr_in address(std::uint16_t port) {
+bool write_frame(Socket s, Frame f) {
+    auto h=encode(f);
+    return h && transfer(s,h->data(),h->size(),true) &&
+        transfer(s,f.payload.data(),f.payload.size(),true);
+}
+std::optional<Frame> read_frame(Socket s) {
+    Header h{};
+    if (!transfer(s,h.data(),h.size(),false)) return std::nullopt;
+    auto f=decode(h);
+    if (!f || !transfer(s,f->payload.data(),f->payload.size(),false))
+        return std::nullopt;
+    return f;
+}
+bool expect(Socket s,Type t,std::uint32_t seq,
+            const std::vector<std::uint8_t>& payload={}) {
+    auto f=read_frame(s);
+    return f && matches(*f,t,seq,payload);
+}
+sockaddr_in address(std::uint16_t port,const char* ip) {
     sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_family=AF_INET;
+    a.sin_port=htons(port);
+    if (inet_pton(AF_INET,ip,&a.sin_addr)!=1)
+        throw std::runtime_error("invalid numeric IPv4 address");
+    auto host=ntohl(a.sin_addr.s_addr);
+    if (!(host>>24==127 || host>>24==10 || host>>20==0xac1 ||
+          host>>16==0xc0a8))
+        throw std::runtime_error("only loopback and private LAN addresses allowed");
     return a;
 }
-
-std::uint16_t listen_local(Socket s, std::uint16_t port) {
-    auto a = address(port);
-    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 ||
-        listen(s, 1) != 0)
+std::uint16_t listen_at(Socket s,std::uint16_t port,const char* ip) {
+    auto a=address(port,ip);
+    if (bind(s,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0 || listen(s,1)!=0)
         throw std::runtime_error("listen failed");
-    AddrLen size = sizeof(a);
-    if (getsockname(s, reinterpret_cast<sockaddr*>(&a), &size) != 0)
+    AddrLen size=sizeof(a);
+    if (getsockname(s,reinterpret_cast<sockaddr*>(&a),&size)!=0)
         throw std::runtime_error("getsockname failed");
     return ntohs(a.sin_port);
 }
-
 bool serve(Socket listener) {
-    Handle peer(accept(listener, nullptr, nullptr));
+    // Limit idle waiting for an initial connection.
+    fd_set readers;
+    FD_ZERO(&readers);
+    FD_SET(listener,&readers);
+    timeval wait{60,0};
+#ifdef _WIN32
+    if (select(0,&readers,nullptr,nullptr,&wait)!=1) return false;
+#else
+    if (select(listener+1,&readers,nullptr,nullptr,&wait)!=1) return false;
+#endif
+    Handle peer(accept(listener,nullptr,nullptr));
     timeout(peer.value);
-    Packet p{};
-    if (!transfer(peer.value, p, false) || p != hello) return false;
-    p = welcome;
-    return transfer(peer.value, p, true);
+    auto s=peer.value;
+    if (!expect(s,Type::hello,1) || !write_frame(s,{Type::welcome,1,{1,2}}))
+        return false;
+    for (std::uint32_t seq=2;seq<=3602;++seq) {
+        auto frame=read_frame(s);
+        if (!frame) return false;
+        if (matches(*frame,Type::leave,seq))
+            return write_frame(s,{Type::bye,seq,{}});
+        if (!matches(*frame,Type::ping,seq) || !write_frame(s,{Type::pong,seq,{}}))
+            return false;
+    }
+    return false;
 }
-
-bool connect_local(std::uint16_t port, bool valid = true) {
-    Handle peer(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+enum class Mode { normal, bad_header, bad_sequence, abrupt };
+bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::normal,
+             bool delay=false) {
+    Handle peer(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
     timeout(peer.value);
-    auto a = address(port);
-    if (connect(peer.value, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0)
+    auto a=address(port,ip);
+    if (connect(peer.value,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0)
         throw std::runtime_error("connect failed");
-    Packet p = hello;
-    if (!valid) p[0] = 'X';
-    return transfer(peer.value, p, true) &&
-           transfer(peer.value, p, false) && p == welcome;
+    auto s=peer.value;
+    if (mode==Mode::bad_header) {
+        Header h{};
+        return transfer(s,h.data(),h.size(),true) && !read_frame(s);
+    }
+    if (!write_frame(s,{Type::hello,1,{}}) || !expect(s,Type::welcome,1,{1,2}))
+        return false;
+    if (mode==Mode::abrupt) return true;
+    if (mode==Mode::bad_sequence)
+        return write_frame(s,{Type::ping,3,{}}) && !read_frame(s);
+    for (std::uint32_t seq=2;seq<count+2;++seq) {
+        if (!write_frame(s,{Type::ping,seq,{}}) || !expect(s,Type::pong,seq))
+            return false;
+        if (delay) {
+            std::cout << "Heartbeat " << seq-1 << " acknowledged" << std::endl;
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+    return write_frame(s,{Type::leave,count+2,{}}) &&
+        expect(s,Type::bye,count+2);
 }
-
-bool test_case(bool valid) {
-    Handle listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
-    auto port = listen_local(listener.value, 0);
-    bool client_ok = false;
-    bool client_error = false;
-    // Connect and queue a request before accepting. Backlog is one.
-    std::thread client([&] {
-        try { client_ok = connect_local(port, valid); }
-        catch (...) { client_error = true; }
+bool test_case(Mode mode) {
+    Handle listener(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
+    auto port=listen_at(listener.value,0,"127.0.0.1");
+    bool client_ok=false, client_error=false;
+    std::thread client([&]{
+        try { client_ok=join_at(port,"127.0.0.1",3,mode); }
+        catch (...) { client_error=true; }
     });
-    bool server_ok = false;
-    bool server_error = false;
-    try { server_ok = serve(listener.value); }
-    catch (...) { server_error = true; }
+    bool server_ok=false, server_error=false;
+    try { server_ok=serve(listener.value); }
+    catch (...) { server_error=true; }
     client.join();
-    return !client_error && !server_error &&
-           client_ok == valid && server_ok == valid;
+    return !client_error && !server_error && client_ok &&
+        server_ok==(mode==Mode::normal);
 }
-
-int main(int argc, char** argv) {
+unsigned number(std::string_view input,unsigned max) {
+    unsigned value=0;
+    auto [end,error]=std::from_chars(input.data(),input.data()+input.size(),value);
+    if (error!=std::errc{} || end!=input.data()+input.size() || !value || value>max)
+        throw std::runtime_error("invalid numeric argument");
+    return value;
+}
+int main(int argc,char** argv) {
     try {
         Network network;
-        if (argc == 2 && std::string_view(argv[1]) == "selftest") {
-            if (!test_case(true) || !test_case(false)) return 1;
-            std::cout << "BIT handshake and invalid-message rejection passed\n";
+        if (argc==2 && std::string_view(argv[1])=="selftest") {
+            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::abrupt})
+                if (!test_case(mode)) return 1;
+            std::cout << "Session tests passed\n";
             return 0;
         }
-        if (argc != 3) {
-            std::cerr << "BIT 0.3.0: host PORT | join PORT | selftest\n";
+        if (argc<3 || argc>5) {
+            std::cerr << "BIT 0.4.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
             return 2;
         }
-        std::string_view input(argv[2]);
-        unsigned port = 0;
-        auto [end, error] = std::from_chars(input.data(), input.data()+input.size(), port);
-        if (error != std::errc{} || end != input.data()+input.size() ||
-            port == 0 || port > 65535) return 2;
-        bool ok = false;
-        if (std::string_view(argv[1]) == "host") {
-            Handle listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
-            std::cout << "Listening on 127.0.0.1:"
-                      << listen_local(listener.value, static_cast<std::uint16_t>(port))
-                      << std::endl;
-            ok = serve(listener.value);
-        } else if (std::string_view(argv[1]) == "join") {
-            ok = connect_local(static_cast<std::uint16_t>(port));
+        auto port=static_cast<std::uint16_t>(number(argv[2],65535));
+        auto ip=argc>=4?argv[3]:"127.0.0.1";
+        bool ok=false;
+        if (std::string_view(argv[1])=="host" && argc<=4) {
+            Handle listener(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
+            std::cout << "Listening on " << ip << ":" << listen_at(listener.value,port,ip) << std::endl;
+            ok=serve(listener.value);
+        } else if (std::string_view(argv[1])=="join") {
+            auto count=argc==5?number(argv[4],3600):10;
+            ok=join_at(port,ip,count,Mode::normal,true);
         } else return 2;
-        std::cout << (ok ? "Handshake accepted\n" : "Handshake rejected\n");
-        return ok ? 0 : 1;
+        std::cout << (ok?"Session closed normally\n":"Session failed or disconnected\n");
+        return ok?0:1;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
