@@ -142,7 +142,9 @@ public:
         s.yaw=blend_angle(previous_->yaw,current_->yaw,alpha);
         s.body_yaw=blend_angle(previous_->body_yaw,current_->body_yaw,alpha);
         s.appearance=alpha<0.5f?previous_->appearance:current_->appearance;
-        s.animation=blend_animation(previous_->animation,current_->animation,alpha);
+        s.animation=previous_->appearance!=current_->appearance
+            ? (alpha<0.5f?previous_->animation:current_->animation)
+            : blend_animation(previous_->animation,current_->animation,alpha);
         return s;
     }
     // A renderer can consume these endpoints; no animation playback is performed here.
