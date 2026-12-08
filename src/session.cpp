@@ -155,7 +155,7 @@ bool serve(Socket listener) {
     }
     return false;
 }
-enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, abrupt };
+enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, bad_animation, abrupt };
 bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::normal,
              bool delay=false) {
     Handle peer(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
@@ -173,10 +173,11 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
     if (mode==Mode::abrupt) return true;
     if (mode==Mode::bad_sequence)
         return write_frame(s,{Type::ping,3,{}}) && !read_frame(s);
-    if (mode==Mode::bad_player || mode==Mode::bad_payload) {
-        auto payload=bit::encode_player(bit::synthetic_player(1,2));
+    if (mode==Mode::bad_player || mode==Mode::bad_payload || mode==Mode::bad_animation) {
+        auto payload=bit::encode_player(bit::synthetic_player(mode==Mode::bad_player?1:2,2));
         if (!payload) return false;
         if (mode==Mode::bad_payload) payload->pop_back();
+        if (mode==Mode::bad_animation) (*payload)[43]=255;
         return write_frame(s,{Type::player_update,2,*payload}) && !read_frame(s);
     }
     bit::PlayerTrack host(1);
@@ -188,11 +189,18 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
         auto state=bit::decode_player(frame->payload);
         if (!state || state->tick!=seq || !host.accept(*state)) return false;
         auto display=host.sample(0.5f);
-        if (!display) return false;
+        auto blend=host.animation_blend(0.5f);
+        if (!display || !blend) return false;
         if (delay) {
             std::cout << "SYNTHETIC host ID " << display->id << " position "
                       << display->position[0] << "," << display->position[1]
-                      << "," << display->position[2] << std::endl;
+                      << "," << display->position[2]
+                      << " model " << display->appearance.model
+                      << " variant " << display->appearance.variant
+                      << " body yaw " << display->body_yaw
+                      << " motion " << bit::motion_name(blend->from.motion)
+                      << " -> " << bit::motion_name(blend->to.motion)
+                      << " weight " << blend->weight << std::endl;
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     }
@@ -225,13 +233,13 @@ int main(int argc,char** argv) {
     try {
         Network network;
         if (argc==2 && std::string_view(argv[1])=="selftest") {
-            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::abrupt})
+            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::bad_animation,Mode::abrupt})
                 if (!test_case(mode)) return 1;
             std::cout << "Session and synthetic player exchange tests passed\n";
             return 0;
         }
         if (argc<3 || argc>5) {
-            std::cerr << "BIT 0.5.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
+            std::cerr << "BIT 0.6.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
             return 2;
         }
         auto port=static_cast<std::uint16_t>(number(argv[2],65535));
