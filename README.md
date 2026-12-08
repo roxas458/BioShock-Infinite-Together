@@ -1,6 +1,6 @@
 # BioShock Infinite Together
 
-**0.7.0 — NPC Synchronization (synthetic)**
+**0.8.0 — Gameplay Synchronization (synthetic)**
 
 An open-source research project aiming to enable cooperative campaign gameplay in BioShock Infinite.
 
@@ -13,6 +13,8 @@ The new Python 3 runtime probe inspects an installed executable without running 
 The C++ engine model now provides an abstract snapshot source, validated object registry and deterministic added/removed/changed IDs. The included provider is synthetic only; live mode reports unavailable. See [engine model](docs/ENGINE.md).
 
 The host now sends full synthetic NPC snapshots alongside player state. The guest registry validates identity generations, tracks spawn/despawn and interpolates transforms and animation samples. See [NPC synchronization](docs/NPC_SYNC.md).
+
+The host now processes synthetic interaction requests, shared switch changes and contested item collection, then sends a validated gameplay snapshot with both participants' counters. See [gameplay synchronization](docs/GAMEPLAY_SYNC.md).
 
 ## Build and validate (Windows, Visual Studio 2022)
 
@@ -42,6 +44,6 @@ Live mode intentionally exits with code 3. No real engine objects are discovered
 
 ## Next milestone
 
-0.8.0 Gameplay Synchronization: synthetic interaction events and validation; no real game state changes until a live adapter is verified. Real game integration still requires a verified build and interface.
+0.9.0 World Synchronization: synthetic world object state and lifecycle; no real game changes until a live adapter is verified. Real game integration still requires a verified build and interface.
 
 See [roadmap](docs/ROADMAP.md). No proprietary game code, binaries or assets are included.
