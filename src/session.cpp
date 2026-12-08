@@ -1,5 +1,7 @@
 #include "bit/protocol.hpp"
 #include "bit/player.hpp"
+#include "bit/npc.hpp"
+static_assert(bit::npc_header_size + bit::npc_limit * bit::npc_record_size <= bit::net::max_payload);
 #include <array>
 #include <chrono>
 #include <string>
@@ -152,10 +154,12 @@ bool serve(Socket listener) {
         if (!state || state->tick!=seq || !guest.accept(*state)) return false;
         auto payload=bit::encode_player(bit::synthetic_player(1,seq));
         if (!payload || !write_frame(s,{Type::player_snapshot,seq,*payload})) return false;
+        auto npcs=bit::encode_npcs(bit::synthetic_npcs(seq));
+        if (!npcs || !write_frame(s,{Type::npc_snapshot,seq,*npcs})) return false;
     }
     return false;
 }
-enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, bad_animation, abrupt };
+enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, bad_animation, unauthorized_npcs, abrupt };
 bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::normal,
              bool delay=false) {
     Handle peer(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
@@ -173,6 +177,10 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
     if (mode==Mode::abrupt) return true;
     if (mode==Mode::bad_sequence)
         return write_frame(s,{Type::ping,3,{}}) && !read_frame(s);
+    if (mode==Mode::unauthorized_npcs) {
+        auto npcs=bit::encode_npcs(bit::synthetic_npcs(2));
+        return npcs && write_frame(s,{Type::npc_snapshot,2,*npcs}) && !read_frame(s);
+    }
     if (mode==Mode::bad_player || mode==Mode::bad_payload || mode==Mode::bad_animation) {
         auto payload=bit::encode_player(bit::synthetic_player(mode==Mode::bad_player?1:2,2));
         if (!payload) return false;
@@ -181,6 +189,7 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
         return write_frame(s,{Type::player_update,2,*payload}) && !read_frame(s);
     }
     bit::PlayerTrack host(1);
+    bit::NpcRegistry npcs;
     for (std::uint32_t seq=2;seq<count+2;++seq) {
         auto payload=bit::encode_player(bit::synthetic_player(2,seq));
         if (!payload || !write_frame(s,{Type::player_update,seq,*payload})) return false;
@@ -188,6 +197,14 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
         if (!frame || frame->type!=Type::player_snapshot || frame->sequence!=seq) return false;
         auto state=bit::decode_player(frame->payload);
         if (!state || state->tick!=seq || !host.accept(*state)) return false;
+        auto npc_frame=read_frame(s);
+        if (!npc_frame || npc_frame->type!=Type::npc_snapshot || npc_frame->sequence!=seq)
+            return false;
+        auto snapshot=bit::decode_npcs(npc_frame->payload);
+        if (!snapshot || snapshot->tick!=seq) return false;
+        auto delta=npcs.apply(*snapshot);
+        if (!delta || npcs.size()!=snapshot->actors.size()) return false;
+        if (mode==Mode::normal && !delay && *snapshot!=bit::synthetic_npcs(seq)) return false;
         auto display=host.sample(0.5f);
         auto blend=host.animation_blend(0.5f);
         if (!display || !blend) return false;
@@ -201,6 +218,18 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
                       << " motion " << bit::motion_name(blend->from.motion)
                       << " -> " << bit::motion_name(blend->to.motion)
                       << " weight " << blend->weight << std::endl;
+            std::cout << "SYNTHETIC NPCs " << npcs.size()
+                      << " spawn " << delta->spawned.size()
+                      << " despawn " << delta->despawned.size()
+                      << " update " << delta->updated.size() << std::endl;
+            for (const auto& actor:snapshot->actors) {
+                auto p=npcs.sample(actor.id,0.5f);
+                if (!p) return false;
+                std::cout << "  NPC " << p->id << ":" << p->generation
+                          << " position " << p->position[0] << "," << p->position[1]
+                          << "," << p->position[2] << " " << bit::motion_name(p->animation.motion)
+                          << std::endl;
+            }
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     }
@@ -212,7 +241,7 @@ bool test_case(Mode mode) {
     auto port=listen_at(listener.value,0,"127.0.0.1");
     bool client_ok=false, client_error=false;
     std::thread client([&]{
-        try { client_ok=join_at(port,"127.0.0.1",3,mode); }
+        try { client_ok=join_at(port,"127.0.0.1",8,mode); }
         catch (...) { client_error=true; }
     });
     bool server_ok=false, server_error=false;
@@ -233,13 +262,13 @@ int main(int argc,char** argv) {
     try {
         Network network;
         if (argc==2 && std::string_view(argv[1])=="selftest") {
-            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::bad_animation,Mode::abrupt})
+            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::bad_animation,Mode::unauthorized_npcs,Mode::abrupt})
                 if (!test_case(mode)) return 1;
-            std::cout << "Session and synthetic player exchange tests passed\n";
+            std::cout << "Session and synthetic player/NPC exchange tests passed\n";
             return 0;
         }
         if (argc<3 || argc>5) {
-            std::cerr << "BIT 0.6.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
+            std::cerr << "BIT 0.7.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
             return 2;
         }
         auto port=static_cast<std::uint16_t>(number(argv[2],65535));
