@@ -2,6 +2,8 @@
 #include "bit/player.hpp"
 #include "bit/npc.hpp"
 #include "bit/gameplay.hpp"
+#include "bit/world.hpp"
+static_assert(bit::world_header_size + bit::world_limit * bit::world_record_size <= bit::net::max_payload);
 static_assert(bit::npc_header_size + bit::npc_limit * bit::npc_record_size <= bit::net::max_payload);
 #include <array>
 #include <chrono>
@@ -168,10 +170,12 @@ bool serve(Socket listener) {
         if (!npcs || !write_frame(s,{Type::npc_snapshot,seq,*npcs})) return false;
         auto shared=bit::encode_gameplay(*result);
         if (!shared || !write_frame(s,{Type::gameplay_snapshot,seq,*shared})) return false;
+        auto world=bit::encode_world(bit::synthetic_world(*result));
+        if (!world || !write_frame(s,{Type::world_snapshot,seq,*world})) return false;
     }
     return false;
 }
-enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, bad_animation, unauthorized_npcs, unauthorized_gameplay, forged_actor, malformed_action, abrupt };
+enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, bad_animation, unauthorized_npcs, unauthorized_gameplay, forged_actor, malformed_action, unauthorized_world, abrupt };
 bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::normal,
              bool delay=false) {
     Handle peer(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
@@ -200,6 +204,9 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
         if (mode==Mode::bad_animation) (*payload)[43]=255;
         return write_frame(s,{Type::player_update,2,*payload}) && !read_frame(s);
     }
+    if (mode==Mode::unauthorized_world) {
+        return write_frame(s,{Type::world_snapshot,2,{}}) && !read_frame(s);
+    }
     if (mode==Mode::unauthorized_gameplay) {
         return write_frame(s,{Type::gameplay_snapshot,2,{}}) && !read_frame(s);
     }
@@ -216,6 +223,7 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
     bit::GameplayAuthority reference; // loopback fixture comparison only
     std::uint32_t last_gameplay_tick=0;
     bit::NpcRegistry npcs;
+    bit::WorldRegistry world;
     for (std::uint32_t seq=2;seq<count+2;++seq) {
         auto payload=bit::encode_player(bit::synthetic_player(2,seq));
         if (!payload || !write_frame(s,{Type::player_update,seq,*payload})) return false;
@@ -246,6 +254,14 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
             auto expected=reference.apply(request,2);
             if (!expected || *expected!=*shared) return false;
         }
+        auto world_frame=read_frame(s);
+        if (!world_frame || world_frame->type!=Type::world_snapshot ||
+            world_frame->sequence!=seq) return false;
+        auto world_state=bit::decode_world(world_frame->payload);
+        if (!world_state || world_state->tick!=seq) return false;
+        auto changes=world.apply(*world_state,*shared);
+        if (!changes || world.size()!=world_state->objects.size()) return false;
+        if (!delay && *world_state!=bit::synthetic_world(*shared)) return false;
         auto display=host.sample(0.5f);
         auto blend=host.animation_blend(0.5f);
         if (!display || !blend) return false;
@@ -277,6 +293,15 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
                       << "/" << shared->inventory_count[1]
                       << " interactions " << shared->interaction_count[0]
                       << "/" << shared->interaction_count[1] << std::endl;
+            auto door=world.find(210);
+            auto container=world.find(211);
+            if (!door || !container) return false;
+            std::cout << "SYNTHETIC world objects " << world.size()
+                      << " spawn " << changes->spawned.size()
+                      << " despawn " << changes->despawned.size()
+                      << " update " << changes->updated.size()
+                      << " door " << door->state
+                      << " container " << container->state << std::endl;
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     }
@@ -309,13 +334,13 @@ int main(int argc,char** argv) {
     try {
         Network network;
         if (argc==2 && std::string_view(argv[1])=="selftest") {
-            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::bad_animation,Mode::unauthorized_npcs,Mode::unauthorized_gameplay,Mode::forged_actor,Mode::malformed_action,Mode::abrupt})
+            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::bad_animation,Mode::unauthorized_npcs,Mode::unauthorized_gameplay,Mode::forged_actor,Mode::malformed_action,Mode::unauthorized_world,Mode::abrupt})
                 if (!test_case(mode)) return 1;
-            std::cout << "Session and synthetic player/NPC/gameplay exchange tests passed\n";
+            std::cout << "Session and synthetic player/NPC/gameplay/world exchange tests passed\n";
             return 0;
         }
         if (argc<3 || argc>5) {
-            std::cerr << "BIT 0.8.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
+            std::cerr << "BIT 0.9.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
             return 2;
         }
         auto port=static_cast<std::uint16_t>(number(argv[2],65535));
