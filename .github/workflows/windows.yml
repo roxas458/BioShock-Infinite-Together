@@ -21,11 +21,11 @@ jobs:
         run: cmake -S . -B build -A Win32
       - name: Build
         run: cmake --build build --config Release
-      - name: Test network, engine model, player and animation synchronization
+      - name: Test network, engine model, player and NPC synchronization
         run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
-          name: BIT-0.6.0-Windows-x86
+          name: BIT-0.7.0-Windows-x86
           path: |
             build/Release/bit_session.exe
             build/Release/bit_engine_probe.exe
@@ -34,4 +34,5 @@ jobs:
             docs/ENGINE.md
             docs/NETWORK.md
             docs/PLAYER_SYNC.md
+            docs/NPC_SYNC.md
           if-no-files-found: error
