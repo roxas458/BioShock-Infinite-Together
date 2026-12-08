@@ -25,12 +25,14 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
-          name: BIT-0.9.0-Windows-x86
+          name: BIT-0.9.1-Windows-x86
           path: |
             build/Release/bit_session.exe
             build/Release/bit_engine_probe.exe
             tools/runtime_probe.py
+            tools/native_validate.py
             docs/RUNTIME.md
+            docs/NATIVE_VALIDATION.md
             docs/ENGINE.md
             docs/NETWORK.md
             docs/PLAYER_SYNC.md
