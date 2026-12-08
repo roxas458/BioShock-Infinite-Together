@@ -340,7 +340,7 @@ int main(int argc,char** argv) {
             return 0;
         }
         if (argc<3 || argc>5) {
-            std::cerr << "BIT 0.9.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
+            std::cerr << "BIT 0.9.1: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
             return 2;
         }
         auto port=static_cast<std::uint16_t>(number(argv[2],65535));
