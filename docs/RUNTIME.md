@@ -11,3 +11,5 @@ Exit codes: 0 = unverified candidate; 1 = incompatible name or architecture; 2 =
 The tool neither launches nor modifies the game, and does not access process memory. No UE3 object addresses, hooks, native engine bindings or gameplay synchronization are implemented.
 
 Tests use synthetic PE headers only, not proprietary game files. The next step is obtaining a report from a legitimate installed copy and validating an engine interface.
+
+For a path-redacted report and optional observation of a running installation, see [Native Runtime Validation](NATIVE_VALIDATION.md). The original executable probe is reused unchanged.
