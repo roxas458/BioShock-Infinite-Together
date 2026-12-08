@@ -10,6 +10,7 @@ from runtime_probe import locate, probe, ProbeError
 
 PROCESS_QUERY = (
     "$ErrorActionPreference='Stop'; "
+    "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); "
     "$rows=@(Get-Process -Name BioShockInfinite -ErrorAction SilentlyContinue | "
     "ForEach-Object { $p=$null; try {$p=$_.Path} catch {}; "
     "[pscustomobject]@{path=$p} }); "
