@@ -1,6 +1,6 @@
-# NPC synchronization 0.8.0
+# NPC synchronization 0.9.0
 
-Protocol v6 retains host-to-guest NPC_SNAPSHOT (9) following each PLAYER_SNAPSHOT, with the same frame sequence and tick. GAMEPLAY_SNAPSHOT follows the NPC snapshot. Guest NPC messages are rejected by the host. This authority is a protocol role, not authentication.
+Protocol v7 retains host-to-guest NPC_SNAPSHOT (9) following each PLAYER_SNAPSHOT, with the same frame sequence and tick. GAMEPLAY_SNAPSHOT and WORLD_SNAPSHOT follow the NPC snapshot. Guest NPC messages are rejected by the host. This authority is a protocol role, not authentication.
 
 Each complete snapshot contains an 8-byte header (tick and count, uint32) and 44 bytes per actor: ID, generation, XYZ, yaw, appearance model and variant, motion, phase and playback rate. Values are big-endian uint32 or IEEE binary32 as applicable. NPC IDs start at 100; model and animation identifiers are synthetic. Up to 20 actors fit in one 888-byte payload under the 1024-byte limit. There is no chunking or interest management yet.
 
