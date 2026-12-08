@@ -1,6 +1,6 @@
-# Player synchronization 0.7.0
+# Player synchronization 0.8.0
 
-Protocol v5 retains the v4 layout for PLAYER_UPDATE (7) and PLAYER_SNAPSHOT (8) to 52 bytes, all big-endian. Wire layout (offsets in bytes):
+Protocol v6 retains the v4 layout for PLAYER_UPDATE (7) and PLAYER_SNAPSHOT (8) to 52 bytes, all big-endian. Wire layout (offsets in bytes):
 
 | Offset | Field | Type |
 | --- | --- | --- |
@@ -20,6 +20,6 @@ The host accepts ID 2 only; the guest accepts ID 1 only. State tick must match f
 
 The guest transmits generated test movement and receives a generated host state once per second in the CLI demo. The host tracks guest state. PlayerTrack retains two snapshots and supports clamped linear position/pitch interpolation and shortest-arc yaw interpolation. The CLI displays the midpoint as a diagnostic; no adaptive jitter buffer, real-time render loop or extrapolation is implemented.
 
-This is synthetic bidirectional TCP replication, not real player synchronization in BioShock Infinite. No real engine objects are read, spawned or modified. A verified live engine adapter remains a prerequisite. Protocol v5 is incompatible with earlier versions; NPC_SNAPSHOT follows PLAYER_SNAPSHOT in v5.
+This is synthetic bidirectional TCP replication, not real player synchronization in BioShock Infinite. No real engine objects are read, spawned or modified. A verified live engine adapter remains a prerequisite. Protocol v6 is incompatible with earlier versions. A gameplay request follows each player update; the host returns player, NPC and gameplay snapshots.
 
 The new CTest cases cover encoding, validation, ordering, interpolation, appearance validation, animation validation and blend descriptors. The socket selftest also covers malformed player payloads and mismatched participant IDs and invalid animation enum values.
