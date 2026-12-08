@@ -1,12 +1,12 @@
 # BioShock Infinite Together
 
-**0.5.0 — Player Synchronization (synthetic)**
+**0.6.0 — Player Appearance & Animations (synthetic)**
 
 An open-source research project aiming to enable cooperative campaign gameplay in BioShock Infinite.
 
 ## Current implementation
 
-A standalone C++20 TCP session prototype with bounded versioned frames, private LAN opt-in, session-local participant IDs, heartbeats, and explicit disconnect. It now exchanges synthetic player coordinates and view angles in both directions. It does not yet load into the game, synchronize real players, or provide playable cooperative gameplay. See [player synchronization](docs/PLAYER_SYNC.md).
+A standalone C++20 TCP session prototype with bounded versioned frames, private LAN opt-in, session-local participant IDs, heartbeats, and explicit disconnect. It now exchanges synthetic player coordinates, view and body angles, abstract appearance IDs and animation state in both directions. The player track provides interpolation and crossfade descriptors, not actual animation playback. It does not yet load into the game, synchronize real players, or provide playable cooperative gameplay. See [player synchronization](docs/PLAYER_SYNC.md).
 
 The new Python 3 runtime probe inspects an installed executable without running or modifying it. It reports PE format, architecture, SHA-256 and Windows version metadata when available. A report is an unverified candidate, not a supported build. See [runtime diagnostics](docs/RUNTIME.md).
 
@@ -40,6 +40,6 @@ Live mode intentionally exits with code 3. No real engine objects are discovered
 
 ## Next milestone
 
-0.6.0 Player Appearance & Animations: synthetic appearance and animation state models. Real game integration still requires a verified build and interface.
+0.7.0 NPC Synchronization: synthetic NPC replication, lifecycle and authority model. Real game integration still requires a verified build and interface.
 
 See [roadmap](docs/ROADMAP.md). No proprietary game code, binaries or assets are included.
