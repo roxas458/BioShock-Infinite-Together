@@ -9,7 +9,7 @@
 - 0.7.0 NPC Synchronization: host-authoritative synthetic snapshots, generation-aware lifecycle and interpolation implemented; validation pending.
 - 0.8.0 Gameplay Synchronization: host-authoritative synthetic interaction requests, shared switch, unique collection and counters implemented; validation pending.
 - 0.9.0 World Synchronization: host-derived synthetic world snapshots, cross-subsystem consistency and generation-aware lifecycle implemented; validation pending.
-- 0.9.1 Native Runtime Validation (recommended checkpoint): obtain a real game build report and establish feasibility of a live engine adapter.
+- 0.9.1 Native Runtime Validation: path-redacted evidence collector and process observation implemented; real installation report, verified engine interface and live adapter validation pending.
 - 0.10.0 Elizabeth Synchronization: companion state model; actual game integration remains dependent on native validation.
 - Later: dialogue, transitions, persistence and stability.
 
