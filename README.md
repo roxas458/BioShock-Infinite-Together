@@ -1,6 +1,6 @@
 # BioShock Infinite Together
 
-**0.9.0 — World Synchronization (synthetic)**
+**0.9.1 — Native Runtime Validation (evidence collection)**
 
 An open-source research project aiming to enable cooperative campaign gameplay in BioShock Infinite.
 
@@ -28,6 +28,16 @@ ctest --test-dir build -C Release --output-on-failure
 
 Manual loopback test: run `build\Release\bit_session.exe host 27500` and then `build\Release\bit_session.exe join 27500` in another terminal. Both processes exit after ten synthetic player-state exchanges and a graceful disconnect. See [network architecture](docs/NETWORK.md) for private LAN options. No game installation is needed for this test.
 
+## Native Runtime Validation
+
+Run this while a legitimate local game installation is running:
+
+```powershell
+py -3 tools/native_validate.py "C:\Games\BioShock Infinite" --running --out BIT-runtime.json
+```
+
+The report is path-redacted and contains executable identity and optional running-image observations. It does not validate engine version, live objects or a native adapter. See [native validation](docs/NATIVE_VALIDATION.md).
+
 ## Runtime diagnostics
 
 ```powershell
@@ -46,6 +56,6 @@ Live mode intentionally exits with code 3. No real engine objects are discovered
 
 ## Next milestone
 
-0.9.1 Native Runtime Validation (recommended checkpoint): validate a real game build and investigate available engine integration interfaces. The next planned feature milestone is 0.10.0 Elizabeth Synchronization. Real game integration remains unimplemented.
+0.9.1 Native Runtime Validation: evidence collection is implemented; real installation report and verified engine interface are still required. The next planned feature milestone is 0.10.0 Elizabeth Synchronization, but actual native integration remains blocked.
 
 See [roadmap](docs/ROADMAP.md). No proprietary game code, binaries or assets are included.
