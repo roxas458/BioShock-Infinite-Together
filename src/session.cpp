@@ -1,6 +1,7 @@
 #include "bit/protocol.hpp"
 #include "bit/player.hpp"
 #include "bit/npc.hpp"
+#include "bit/gameplay.hpp"
 static_assert(bit::npc_header_size + bit::npc_limit * bit::npc_record_size <= bit::net::max_payload);
 #include <array>
 #include <chrono>
@@ -140,6 +141,7 @@ bool serve(Socket listener) {
     if (!expect(s,Type::hello,1) || !write_frame(s,{Type::welcome,1,{1,2}}))
         return false;
     bit::PlayerTrack guest(2);
+    bit::GameplayAuthority gameplay;
     for (std::uint32_t seq=2;seq<=3602;++seq) {
         auto frame=read_frame(s);
         if (!frame) return false;
@@ -152,14 +154,24 @@ bool serve(Socket listener) {
         if (frame->type!=Type::player_update || frame->sequence!=seq) return false;
         auto state=bit::decode_player(frame->payload);
         if (!state || state->tick!=seq || !guest.accept(*state)) return false;
+        auto request_frame=read_frame(s);
+        if (!request_frame || request_frame->type!=Type::gameplay_request ||
+            request_frame->sequence!=seq) return false;
+        auto request=bit::decode_gameplay_request(request_frame->payload);
+        if (!request || request->tick!=seq || request->actor!=2) return false;
+        if (!gameplay.apply(bit::synthetic_action(1,seq),1)) return false;
+        auto result=gameplay.apply(*request,2);
+        if (!result) return false;
         auto payload=bit::encode_player(bit::synthetic_player(1,seq));
         if (!payload || !write_frame(s,{Type::player_snapshot,seq,*payload})) return false;
         auto npcs=bit::encode_npcs(bit::synthetic_npcs(seq));
         if (!npcs || !write_frame(s,{Type::npc_snapshot,seq,*npcs})) return false;
+        auto shared=bit::encode_gameplay(*result);
+        if (!shared || !write_frame(s,{Type::gameplay_snapshot,seq,*shared})) return false;
     }
     return false;
 }
-enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, bad_animation, unauthorized_npcs, abrupt };
+enum class Mode { normal, bad_header, bad_sequence, bad_player, bad_payload, bad_animation, unauthorized_npcs, unauthorized_gameplay, forged_actor, malformed_action, abrupt };
 bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::normal,
              bool delay=false) {
     Handle peer(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
@@ -188,11 +200,28 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
         if (mode==Mode::bad_animation) (*payload)[43]=255;
         return write_frame(s,{Type::player_update,2,*payload}) && !read_frame(s);
     }
+    if (mode==Mode::unauthorized_gameplay) {
+        return write_frame(s,{Type::gameplay_snapshot,2,{}}) && !read_frame(s);
+    }
+    if (mode==Mode::forged_actor || mode==Mode::malformed_action) {
+        auto p=bit::encode_player(bit::synthetic_player(2,2));
+        auto r=bit::encode_gameplay_request(bit::synthetic_action(
+            mode==Mode::forged_actor?1:2,2));
+        if (!p || !r) return false;
+        if (mode==Mode::malformed_action) (*r)[11]=255;
+        return write_frame(s,{Type::player_update,2,*p}) &&
+            write_frame(s,{Type::gameplay_request,2,*r}) && !read_frame(s);
+    }
     bit::PlayerTrack host(1);
+    bit::GameplayAuthority reference; // loopback fixture comparison only
+    std::uint32_t last_gameplay_tick=0;
     bit::NpcRegistry npcs;
     for (std::uint32_t seq=2;seq<count+2;++seq) {
         auto payload=bit::encode_player(bit::synthetic_player(2,seq));
         if (!payload || !write_frame(s,{Type::player_update,seq,*payload})) return false;
+        auto request=bit::synthetic_action(2,seq);
+        auto action=bit::encode_gameplay_request(request);
+        if (!action || !write_frame(s,{Type::gameplay_request,seq,*action})) return false;
         auto frame=read_frame(s);
         if (!frame || frame->type!=Type::player_snapshot || frame->sequence!=seq) return false;
         auto state=bit::decode_player(frame->payload);
@@ -205,6 +234,18 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
         auto delta=npcs.apply(*snapshot);
         if (!delta || npcs.size()!=snapshot->actors.size()) return false;
         if (mode==Mode::normal && !delay && *snapshot!=bit::synthetic_npcs(seq)) return false;
+        auto shared_frame=read_frame(s);
+        if (!shared_frame || shared_frame->type!=Type::gameplay_snapshot ||
+            shared_frame->sequence!=seq) return false;
+        auto shared=bit::decode_gameplay(shared_frame->payload);
+        if (!shared || shared->tick!=seq || shared->tick<=last_gameplay_tick ||
+            shared->target!=request.target) return false;
+        last_gameplay_tick=shared->tick;
+        if (!delay) {
+            if (!reference.apply(bit::synthetic_action(1,seq),1)) return false;
+            auto expected=reference.apply(request,2);
+            if (!expected || *expected!=*shared) return false;
+        }
         auto display=host.sample(0.5f);
         auto blend=host.animation_blend(0.5f);
         if (!display || !blend) return false;
@@ -230,6 +271,12 @@ bool join_at(std::uint16_t port,const char* ip,unsigned count,Mode mode=Mode::no
                           << "," << p->position[2] << " " << bit::motion_name(p->animation.motion)
                           << std::endl;
             }
+            std::cout << "SYNTHETIC gameplay switch " << shared->shared_switch
+                      << " result " << static_cast<unsigned>(shared->outcome)
+                      << " inventories " << shared->inventory_count[0]
+                      << "/" << shared->inventory_count[1]
+                      << " interactions " << shared->interaction_count[0]
+                      << "/" << shared->interaction_count[1] << std::endl;
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     }
@@ -262,13 +309,13 @@ int main(int argc,char** argv) {
     try {
         Network network;
         if (argc==2 && std::string_view(argv[1])=="selftest") {
-            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::bad_animation,Mode::unauthorized_npcs,Mode::abrupt})
+            for (auto mode:{Mode::normal,Mode::bad_header,Mode::bad_sequence,Mode::bad_player,Mode::bad_payload,Mode::bad_animation,Mode::unauthorized_npcs,Mode::unauthorized_gameplay,Mode::forged_actor,Mode::malformed_action,Mode::abrupt})
                 if (!test_case(mode)) return 1;
-            std::cout << "Session and synthetic player/NPC exchange tests passed\n";
+            std::cout << "Session and synthetic player/NPC/gameplay exchange tests passed\n";
             return 0;
         }
         if (argc<3 || argc>5) {
-            std::cerr << "BIT 0.7.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
+            std::cerr << "BIT 0.8.0: host PORT [BIND_IP] | join PORT [HOST_IP] [SECONDS] | selftest\n";
             return 2;
         }
         auto port=static_cast<std::uint16_t>(number(argv[2],65535));
