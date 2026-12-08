@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(BioShockInfiniteTogether VERSION 0.9.0 LANGUAGES CXX)
+project(BioShockInfiniteTogether VERSION 0.9.1 LANGUAGES CXX)
 add_executable(bit_session src/session.cpp)
 target_include_directories(bit_session PRIVATE include)
 target_compile_features(bit_session PRIVATE cxx_std_20)
