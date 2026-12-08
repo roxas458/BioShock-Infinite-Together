@@ -112,8 +112,9 @@ private:
     std::array<std::uint32_t,2> last_{};
 };
 inline GameplayRequest synthetic_action(std::uint32_t id,std::uint32_t tick) {
+    if (id==1 && tick%6==3) return {id,tick,Action::none,0};
     if (tick%3==0) return {id,tick,Action::interact,200};
-    if (tick%3==1) return {id,tick,Action::collect,201+(tick/3)%8};
+    if (tick%3==1) return {id,tick,Action::collect,201+(tick/3+(id==2 && tick%2==0?1u:0u))%8};
     return {id,tick,Action::none,0};
 }
 }
